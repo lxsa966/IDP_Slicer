@@ -10,6 +10,8 @@ public class VRMenuToggle : MonoBehaviour
 {
     [Header("Menue")]
     [SerializeField] private GameObject vrMenuRoot;
+    [SerializeField] private PrintBedPositionController printBedPosition;
+    [SerializeField] private SlicingManager slicingManager;
 
     [Header("Controller")]
     [Tooltip("X-Taste am linken Quest-Controller (Primary Button).")]
@@ -59,6 +61,29 @@ public class VRMenuToggle : MonoBehaviour
             return;
         }
 
-        vrMenuRoot.SetActive(!vrMenuRoot.activeSelf);
+        bool opening = !vrMenuRoot.activeSelf;
+        if (opening && printBedPosition != null && vrMenuRoot.transform is RectTransform menu)
+            printBedPosition.PlaceMenu(menu);
+
+        SetMenuOpen(opening);
+    }
+
+    public void CloseMenu()
+    {
+        SetMenuOpen(false);
+    }
+
+    private void SetMenuOpen(bool open)
+    {
+        if (vrMenuRoot == null)
+            return;
+
+        if (slicingManager == null && open)
+            slicingManager = FindAnyObjectByType<SlicingManager>();
+
+        if (slicingManager != null)
+            slicingManager.SetContoursSuppressed(open);
+
+        vrMenuRoot.SetActive(open);
     }
 }

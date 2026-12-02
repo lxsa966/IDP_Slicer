@@ -22,7 +22,9 @@ public class ModelTransformUI : MonoBehaviour
     private float angleYMm;
     private float angleZMm;
 
+    private bool panelExpanded = true;
     private GUIStyle panelStyle;
+    private GUIStyle titleStyle;
     private GUIStyle headerStyle;
     private GUIStyle labelStyle;
     private GUIStyle valueStyle;
@@ -68,14 +70,23 @@ public class ModelTransformUI : MonoBehaviour
     {
         CreateStylesIfNeeded();
 
-        const float width = 310f;
+        float width = panelExpanded ? 310f : 240f;
         float x = Mathf.Max(10f, Screen.width - width - 12f);
-        Rect panelRect = new Rect(x, 12f, width, 414f);
+        Rect panelRect = new Rect(x, 12f, width, panelExpanded ? 414f : 38f);
         GUI.Box(panelRect, GUIContent.none, panelStyle);
 
-        GUILayout.BeginArea(new Rect(x + 14f, 22f, width - 28f, 392f));
-        GUILayout.Label("LayerLab | Modellsteuerung", headerStyle);
-        GUILayout.Space(6f);
+        Rect titleRect = new Rect(panelRect.x + 8f, panelRect.y + 6f, width - 16f, 26f);
+        string title = panelExpanded ? "▼  LayerLab | Modellsteuerung" : "▶  LayerLab | Modellsteuerung";
+        if (GUI.Button(titleRect, title, titleStyle))
+        {
+            panelExpanded = !panelExpanded;
+            return;
+        }
+
+        if (!panelExpanded)
+            return;
+
+        GUILayout.BeginArea(new Rect(x + 14f, panelRect.y + 40f, width - 28f, panelRect.height - 50f));
 
         if (selectedModel == null)
         {
@@ -138,6 +149,9 @@ public class ModelTransformUI : MonoBehaviour
         headerStyle.normal.textColor = new Color(0.45f, 0.8f, 1f);
         headerStyle.fontStyle = FontStyle.Bold;
         headerStyle.fontSize = 13;
+
+        titleStyle = new GUIStyle(GUI.skin.button) { alignment = TextAnchor.MiddleLeft, fontStyle = FontStyle.Bold };
+        titleStyle.normal.textColor = headerStyle.normal.textColor;
 
         labelStyle = new GUIStyle(GUI.skin.label);
         labelStyle.normal.textColor = Color.white;

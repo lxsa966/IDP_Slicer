@@ -19,16 +19,6 @@ public class STLImporter : MonoBehaviour
     public SlicingManager slicingManager;
     public GameObject testModel;
 
-    [Header("Modellbibliothek im Ordner StreamingAssets")]
-    public string[] modelFiles =
-    {
-        "cubic V2.STL",
-        "cfc cc V2.STL",
-        "body_centered_cubic_50mm.obj",
-        "diamond_3mm.obj",
-        "gyroid_3mm.obj"
-    };
-
     [Header("Darstellung")]
     public Color modelColor = new Color(0.23f, 0.64f, 0.96f);
 
@@ -38,7 +28,21 @@ public class STLImporter : MonoBehaviour
     // im 3D-Aufbau ist das eventuell das SliceClip-Material!
     private Material importedMaterial;
     private bool loading;
-    private string status = "Bereit";
+    private (string Name, bool IsCustom, Action<bool> Completed)? pendingModel;
+
+    public static string CustomStlFolder
+    {
+        get
+        {
+            string root = Application.persistentDataPath;
+#if UNITY_EDITOR || UNITY_STANDALONE
+            string documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            if (!string.IsNullOrEmpty(documents))
+                root = documents;
+#endif
+            return Path.Combine(root, "Eigene STL für LayerLab_VR");
+        }
+    }
     private const float MmToMeters = 0.001f;
 
     private void Start()
@@ -48,7 +52,7 @@ public class STLImporter : MonoBehaviour
 
     public void LoadModel(string selectedFile)
     {
-        if (loading || string.IsNullOrWhiteSpace(selectedFile))
+        if (string.IsNullOrWhiteSpace(selectedFile))
             return;
 
         // Nur reine Dateinamen aus der eigenen Modellbibliothek erlauben.
@@ -57,22 +61,48 @@ public class STLImporter : MonoBehaviour
             Debug.LogError("Ungueltiger Dateiname: " + selectedFile);
             return;
         }
-        StartCoroutine(LoadModelRoutine(selectedFile));
+        QueueModel(selectedFile, false, null);
     }
 
-    private IEnumerator LoadModelRoutine(string selectedFile)
+    public void LoadCustomStl(string selectedFile, Action<bool> completed)
+    {
+        if (string.IsNullOrWhiteSpace(selectedFile) ||
+            Path.GetFileName(selectedFile) != selectedFile ||
+            !string.Equals(Path.GetExtension(selectedFile), ".stl", StringComparison.OrdinalIgnoreCase))
+        {
+            completed?.Invoke(false);
+            return;
+        }
+
+        QueueModel(selectedFile, true, completed);
+    }
+
+    private void QueueModel(string selectedFile, bool isCustom, Action<bool> completed)
+    {
+        var replaced = pendingModel;
+        pendingModel = (selectedFile, isCustom, completed);
+        replaced?.Completed?.Invoke(false);
+        if (!loading)
+            StartCoroutine(LoadPendingModels());
+    }
+
+    private IEnumerator LoadPendingModels()
     {
         loading = true;
-        status = "Lade: " + selectedFile;
+        while (pendingModel != null)
+        {
+            var model = pendingModel.Value;
+            pendingModel = null;
+            yield return LoadModelRoutine(model.Name, model.IsCustom, model.Completed);
+        }
+        loading = false;
+    }
 
-        string path;
-#if UNITY_EDITOR || UNITY_STANDALONE
-        string localPath = Path.Combine(Application.streamingAssetsPath, selectedFile);
-        path = new Uri(Path.GetFullPath(localPath)).AbsoluteUri;
-#else
-        path = Application.streamingAssetsPath.TrimEnd('/') + "/" +
-               UnityWebRequest.EscapeURL(selectedFile);
-#endif
+    private IEnumerator LoadModelRoutine(string selectedFile, bool isCustom, Action<bool> completed)
+    {
+        string path = isCustom
+            ? new Uri(Path.Combine(CustomStlFolder, selectedFile)).AbsoluteUri
+            : GetBundledModelUri(selectedFile);
         Debug.Log("Modelldatei: " + path);
 
         using (UnityWebRequest request = UnityWebRequest.Get(path))
@@ -80,34 +110,43 @@ public class STLImporter : MonoBehaviour
             yield return request.SendWebRequest();
             if (request.result != UnityWebRequest.Result.Success)
             {
-                status = "Laden fehlgeschlagen: " + selectedFile;
-                Debug.LogError(status + " | " + request.error);
-                loading = false;
+                Debug.LogError("Laden fehlgeschlagen: " + selectedFile + " | " + request.error);
+                completed?.Invoke(false);
                 yield break;
             }
 
             Mesh mesh = null;
+            bool succeeded = false;
             try
             {
                 byte[] bytes = request.downloadHandler.data;
                 string extension = Path.GetExtension(selectedFile).ToLowerInvariant();
-                if (extension == ".stl") mesh = ParseBinarySTL(bytes);
+                if (extension == ".stl") mesh = ParseSTL(bytes);
                 else if (extension == ".obj") mesh = ParseOBJ(bytes);
-                else throw new Exception("Nur binaere STL und OBJ werden unterstuetzt.");
+                else throw new Exception("Nur STL und OBJ werden unterstuetzt.");
 
                 ReplaceModel(mesh, selectedFile);
-                fileName = selectedFile;
-                status = "Geladen: " + selectedFile;
-                Debug.Log(status + " | Dreiecke: " + mesh.triangles.Length / 3);
+                if (!isCustom)
+                    fileName = selectedFile;
+                Debug.Log("Geladen: " + selectedFile + " | Dreiecke: " + mesh.GetIndexCount(0) / 3);
+                succeeded = true;
             }
             catch (Exception ex)
             {
                 if (mesh != null) Destroy(mesh);
-                status = "Importfehler: " + selectedFile;
-                Debug.LogError(status + " | " + ex.Message);
+                Debug.LogError("Importfehler: " + selectedFile + " | " + ex.Message);
             }
+            completed?.Invoke(succeeded);
         }
-        loading = false;
+    }
+
+    private static string GetBundledModelUri(string selectedFile)
+    {
+#if UNITY_EDITOR || UNITY_STANDALONE
+        return new Uri(Path.GetFullPath(Path.Combine(Application.streamingAssetsPath, selectedFile))).AbsoluteUri;
+#else
+        return Application.streamingAssetsPath.TrimEnd('/') + "/" + Uri.EscapeDataString(selectedFile);
+#endif
     }
 
     private void ReplaceModel(Mesh mesh, string selectedFile)
@@ -118,6 +157,8 @@ public class STLImporter : MonoBehaviour
 
         GameObject newObject = new GameObject("Import: " + selectedFile);
         newObject.AddComponent<MeshFilter>().sharedMesh = mesh;
+        if (bedManager != null)
+            newObject.transform.localScale = Vector3.one * bedManager.GetModelFitScale(mesh.bounds.size);
 
         Material newMaterial = new Material(shader);
         newMaterial.color = modelColor;
@@ -163,6 +204,62 @@ public class STLImporter : MonoBehaviour
         Debug.Log("STLImporter: Modellwechsel abgeschlossen: " + selectedFile);
     }
 
+    private Mesh ParseSTL(byte[] data)
+    {
+        // Binary STL headers may also start with "solid". Check the file length first.
+        if (data.Length >= 84 && 84L + 50L * BitConverter.ToUInt32(data, 80) == data.Length)
+            return ParseBinarySTL(data);
+
+        var vertices = new List<Vector3>();
+        var triangles = new List<int>();
+        using (var reader = new StreamReader(new MemoryStream(data)))
+        {
+            string header = reader.ReadLine()?.TrimStart();
+            if (header == null || !header.StartsWith("solid", StringComparison.OrdinalIgnoreCase))
+                throw new FormatException("Keine gültige STL-Datei.");
+
+            string line;
+            int facetVertices = 0;
+            bool inFacet = false;
+            while ((line = reader.ReadLine()) != null)
+            {
+                string[] tokens = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                if (tokens.Length == 0)
+                    continue;
+
+                switch (tokens[0].ToLowerInvariant())
+                {
+                    case "facet":
+                        if (inFacet || triangles.Count >= 3000000)
+                            throw new FormatException("Ungültige STL-Facette oder mehr als 1 Mio. Dreiecke.");
+                        inFacet = true;
+                        facetVertices = 0;
+                        break;
+                    case "vertex":
+                        if (!inFacet || facetVertices >= 3 || tokens.Length != 4)
+                            throw new FormatException("Ungültiger STL-Vertex.");
+                        triangles.Add(vertices.Count);
+                        vertices.Add(ConvertToUnity(
+                            float.Parse(tokens[1], CultureInfo.InvariantCulture),
+                            float.Parse(tokens[2], CultureInfo.InvariantCulture),
+                            float.Parse(tokens[3], CultureInfo.InvariantCulture)));
+                        facetVertices++;
+                        break;
+                    case "endfacet":
+                        if (!inFacet || facetVertices != 3)
+                            throw new FormatException("Eine STL-Facette benötigt drei Vertices.");
+                        inFacet = false;
+                        break;
+                }
+            }
+
+            if (inFacet || triangles.Count == 0)
+                throw new FormatException("STL enthält keine vollständigen Dreiecke.");
+        }
+
+        return BuildMesh(vertices.ToArray(), triangles.ToArray());
+    }
+
     private Mesh ParseBinarySTL(byte[] data)
     {
         if (data == null || data.Length < 84) throw new Exception("STL zu klein.");
@@ -173,6 +270,7 @@ public class STLImporter : MonoBehaviour
             uint count = reader.ReadUInt32();
             if (84L + 50L * count != data.Length)
                 throw new Exception("Keine binaere STL-Datei oder unvollstaendig.");
+            if (count == 0) throw new FormatException("STL enthält keine Dreiecke.");
             if (count > 1000000) throw new Exception("Mehr als 1 Mio. Dreiecke.");
             Vector3[] vertices = new Vector3[(int)count * 3];
             int[] triangles = new int[(int)count * 3];
@@ -252,6 +350,11 @@ public class STLImporter : MonoBehaviour
 
     private static Vector3 ConvertToUnity(float x, float y, float z)
     {
+        if (float.IsNaN(x) || float.IsInfinity(x) ||
+            float.IsNaN(y) || float.IsInfinity(y) ||
+            float.IsNaN(z) || float.IsInfinity(z))
+            throw new FormatException("Koordinaten müssen endlich sein.");
+
         // Modelle werden als Millimeter und Z-up interpretiert.
         return new Vector3(x, z, -y) * MmToMeters;
     }
@@ -266,22 +369,4 @@ public class STLImporter : MonoBehaviour
         mesh.RecalculateBounds();
         return mesh;
     }
-
-#if UNITY_EDITOR || UNITY_STANDALONE
-    // Einfache Testoberflaeche fuer PC/Editor.
-    // Spaeter durch ein World-Space-Canvas fuer Quest 3 ersetzen.
-    private void OnGUI()
-    {
-        GUILayout.BeginArea(new Rect(12, 12, 270, 58 + 32 * modelFiles.Length), GUI.skin.box);
-        GUILayout.Label("LayerLab | Modellbibliothek");
-        GUILayout.Label(status);
-        GUI.enabled = !loading;
-        foreach (string name in modelFiles)
-        {
-            if (GUILayout.Button(name, GUILayout.Height(26))) LoadModel(name);
-        }
-        GUI.enabled = true;
-        GUILayout.EndArea();
-    }
-#endif
 }

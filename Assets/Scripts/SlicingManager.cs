@@ -41,6 +41,7 @@ public class SlicingManager : MonoBehaviour
     private readonly List<Vector3> segments = new List<Vector3>();
     private readonly List<int> segmentIndices = new List<int>();
     private GameObject contourObject;
+    private bool contoursSuppressed;
     private Mesh contourMesh;
     private Material contourMaterial;
     private int layerCount;
@@ -52,6 +53,7 @@ public class SlicingManager : MonoBehaviour
     private Vector3 previousScale;
     private float previousLayerHeight;
     private GUIStyle panelStyle;
+    private bool panelExpanded = true;
     private GUIStyle titleStyle;
     private GUIStyle labelStyle;
     private string status = "Warte auf Modell ...";
@@ -63,6 +65,7 @@ public class SlicingManager : MonoBehaviour
         contourObject.transform.position = Vector3.zero;
         contourObject.transform.rotation = Quaternion.identity;
         contourObject.transform.localScale = Vector3.one;
+        contourObject.SetActive(!contoursSuppressed);
 
         var filter = contourObject.AddComponent<MeshFilter>();
         var renderer = contourObject.AddComponent<MeshRenderer>();
@@ -182,6 +185,13 @@ public class SlicingManager : MonoBehaviour
         selectedLayer = Mathf.Clamp(selectedLayer, 0, layerCount - 1);
     }
 
+    public void SetContoursSuppressed(bool suppressed)
+    {
+        contoursSuppressed = suppressed;
+        if (contourObject != null)
+            contourObject.SetActive(!suppressed);
+    }
+
     private void UpdateContour()
     {
         contourMesh.Clear();
@@ -232,7 +242,7 @@ public class SlicingManager : MonoBehaviour
             selectedLayer + 1, layerCount, (planeY - lowestY) * 1000f, segments.Count / 2);
     }
 
-    private float GetPlaneY()
+    public float GetPlaneY()
     {
         float step = Mathf.Max(0.05f, layerHeightMm) * 0.001f;
         return lowestY + Mathf.Min(Mathf.Max(0f, modelHeight - 0.000001f),
@@ -367,25 +377,44 @@ public class SlicingManager : MonoBehaviour
             panelStyle.normal.background = Texture2D.whiteTexture;
             panelStyle.normal.textColor = Color.white;
             panelStyle.padding = new RectOffset(12, 12, 10, 10);
-            titleStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold };
+            titleStyle = new GUIStyle(GUI.skin.button) { alignment = TextAnchor.MiddleLeft, fontStyle = FontStyle.Bold };
             titleStyle.normal.textColor = new Color(0.45f, 0.8f, 1f);
             labelStyle = new GUIStyle(GUI.skin.label);
             labelStyle.normal.textColor = Color.white;
         }
-        // Unter dem 3D-Fenster; linke Bibliothek und rechter Transform-Dialog bleiben frei.
-        Rect r = new Rect(Mathf.Max(5f, Screen.width / 2f - 215f), Screen.height - 188f, 430f, 178f);
+        float width = panelExpanded ? 430f : 240f;
+        float height = panelExpanded ? 178f : 38f;
+        Rect r = new Rect(Mathf.Max(5f, (Screen.width - width) / 2f), Screen.height - height - 10f, width, height);
         Color was = GUI.color;
         GUI.color = new Color(0.09f, 0.13f, 0.21f, 0.97f);
         GUI.Box(r, GUIContent.none, panelStyle);
         GUI.color = was;
-        GUILayout.BeginArea(new Rect(r.x + 10f, r.y + 6f, r.width - 20f, r.height - 12f));
-        GUILayout.Label("LayerLab | Schichtvorschau", titleStyle);
+
+        Rect titleRect = new Rect(r.x + 8f, r.y + 6f, r.width - 16f, 26f);
+        string title = panelExpanded ? "▼  LayerLab | Schichtvorschau" : "▶  LayerLab | Schichtvorschau";
+        if (GUI.Button(titleRect, title, titleStyle))
+        {
+            panelExpanded = !panelExpanded;
+            return;
+        }
+
+        if (!panelExpanded)
+            return;
+
+        GUILayout.BeginArea(new Rect(r.x + 10f, r.y + 38f, r.width - 20f, r.height - 44f));
         GUILayout.Label(status, labelStyle);
         int nextMode = GUILayout.SelectionGrid(viewMode,
             new [] { "Gesamt + Schnitt", "3D-Aufbau", "2D-Schnitt" }, 3);
         if (nextMode != viewMode) { viewMode = nextMode; ApplyViewMode(); }
-        bool show = GUILayout.Toggle(showContours, "Schnittlinien anzeigen");
-        if (show != showContours) { showContours = show; UpdateContour(); }
+        bool controlsEnabled = GUI.enabled;
+        GUI.enabled = controlsEnabled && !contoursSuppressed;
+        bool show = GUILayout.Toggle(!contoursSuppressed && showContours, "Schnittlinien anzeigen");
+        GUI.enabled = controlsEnabled;
+        if (!contoursSuppressed && show != showContours)
+        {
+            showContours = show;
+            UpdateContour();
+        }
 
         GUILayout.BeginHorizontal();
         GUILayout.Label("Schichthoehe (mm)", labelStyle, GUILayout.Width(132));
