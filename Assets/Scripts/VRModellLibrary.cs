@@ -198,10 +198,10 @@ public class VRModelLibrary : MonoBehaviour
         return view;
     }
 
-    private static Button CreateButton(Transform parent, string caption, float x, float y, float width, UnityAction click)
+    internal static Button CreateButton(Transform parent, string caption, float x, float y, float width, UnityAction click, float height = 53f)
     {
         var obj = new GameObject(caption, typeof(RectTransform), typeof(Image), typeof(Button));
-        SetRect((RectTransform)obj.transform, parent, x, y, width, 53);
+        SetRect((RectTransform)obj.transform, parent, x, y, width, height);
         var image = obj.GetComponent<Image>();
         image.color = new Color(0.13f, 0.20f, 0.30f);
         var button = obj.GetComponent<Button>();
@@ -212,11 +212,11 @@ public class VRModelLibrary : MonoBehaviour
         colors.selectedColor = colors.highlightedColor;
         button.colors = colors;
         button.onClick.AddListener(click);
-        CreateLabel(obj.transform, caption, 0, 0, width - 12, 53);
+        CreateLabel(obj.transform, caption, 0, 0, width - 12, height);
         return button;
     }
 
-    private static TMP_Text CreateLabel(Transform parent, string caption, float x, float y, float width, float height)
+    internal static TMP_Text CreateLabel(Transform parent, string caption, float x, float y, float width, float height)
     {
         var obj = new GameObject("Text", typeof(TextMeshProUGUI));
         var label = obj.GetComponent<TextMeshProUGUI>();
@@ -232,7 +232,7 @@ public class VRModelLibrary : MonoBehaviour
         return label;
     }
 
-    private static void SetRect(RectTransform rect, Transform parent, float x, float y, float width, float height)
+    internal static void SetRect(RectTransform rect, Transform parent, float x, float y, float width, float height)
     {
         rect.SetParent(parent, false);
         rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);

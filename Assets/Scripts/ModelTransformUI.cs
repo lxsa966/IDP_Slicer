@@ -40,6 +40,38 @@ public class ModelTransformUI : MonoBehaviour
         // New files are already centered by STLImporter. Do not move them here.
     }
 
+    public bool HasModel => selectedModel != null;
+    public Vector3 OffsetMm => new Vector3(offsetXMm, offsetYMm, offsetZMm);
+    public Vector3 RotationDegrees => new Vector3(angleXMm, angleYMm, angleZMm);
+
+    public void SetOffsetMm(int axis, float value)
+    {
+        switch (axis)
+        {
+            case 0: offsetXMm = value; break;
+            case 1: offsetYMm = value; break;
+            case 2: offsetZMm = value; break;
+        }
+        ApplyTransform();
+    }
+
+    public void SetRotationDegrees(int axis, float value)
+    {
+        switch (axis)
+        {
+            case 0: angleXMm = value; break;
+            case 1: angleYMm = value; break;
+            case 2: angleZMm = value; break;
+        }
+        ApplyTransform();
+    }
+
+    public void ResetTransform()
+    {
+        ResetValues();
+        ApplyTransform();
+    }
+
     private void ResetValues()
     {
         offsetXMm = offsetYMm = offsetZMm = 0f;
@@ -68,6 +100,9 @@ public class ModelTransformUI : MonoBehaviour
 
     private void OnGUI()
     {
+        if (UnityEngine.XR.XRSettings.isDeviceActive)
+            return;
+
         CreateStylesIfNeeded();
 
         float width = panelExpanded ? 310f : 240f;

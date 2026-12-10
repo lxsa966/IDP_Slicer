@@ -53,6 +53,23 @@ public class PrintSupports : MonoBehaviour
     private int previousMode = -1;
     private bool dirty = true;
 
+    public bool ShowSupports { get => showSupports; set => showSupports = value; }
+    public int ColumnCount => columns.Count;
+    public float Angle { get => angle; set { angle = Mathf.Round(value); dirty = true; } }
+    public float Spacing
+    {
+        get => spacing;
+        set
+        {
+            spacing = Mathf.Round(value);
+            thickness = Mathf.Min(thickness, MaxThickness);
+            dirty = true;
+        }
+    }
+    public float MaxThickness => Mathf.Min(8f, spacing * 0.8f);
+    public float Thickness { get => thickness; set { thickness = Mathf.Clamp(Mathf.Round(value * 10f) / 10f, 1f, MaxThickness); dirty = true; } }
+    public float Gap { get => gap; set { gap = Mathf.Round(value * 20f) / 20f; dirty = true; } }
+
     private void LateUpdate()
     {
         GameObject model = bedManager.currentModel;
@@ -271,6 +288,9 @@ public class PrintSupports : MonoBehaviour
 
     private void OnGUI()
     {
+        if (UnityEngine.XR.XRSettings.isDeviceActive)
+            return;
+
         if (panelStyle == null)
         {
             panelStyle = new GUIStyle(GUI.skin.box);

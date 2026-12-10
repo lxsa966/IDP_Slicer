@@ -24,6 +24,8 @@ public class SlicingManager : MonoBehaviour
     public Color clippedModelColor = new Color(0.23f, 0.64f, 0.96f, 1f);
     [Tooltip("Die Game-Kamera, fuer die Draufsicht (optional).")]
     public Camera viewCamera;
+    [SerializeField] private Shader sliceLinesShader;
+    [SerializeField] private Shader sliceClipShader;
 
     private readonly Dictionary<Renderer, Material[]> originalMaterials = new Dictionary<Renderer, Material[]>();
     private readonly Dictionary<Renderer, bool> originalVisibility = new Dictionary<Renderer, bool>();
@@ -39,7 +41,11 @@ public class SlicingManager : MonoBehaviour
     private GameObject activeModel;
     private MeshFilter[] sourceFilters = new MeshFilter[0];
     private readonly List<Vector3> segments = new List<Vector3>();
-    private readonly List<int> segmentIndices = new List<int>();
+    private readonly List<Vector3> contourVertices = new List<Vector3>();
+    private readonly List<int> contourTriangles = new List<int>();
+    private bool previewControlsVisible;
+    private Vector3 sectionPosition;
+    private bool ShowSpatialSection => viewMode == 2 && UnityEngine.XR.XRSettings.isDeviceActive;
     private GameObject contourObject;
     private bool contoursSuppressed;
     private Mesh contourMesh;
@@ -65,7 +71,7 @@ public class SlicingManager : MonoBehaviour
         contourObject.transform.position = Vector3.zero;
         contourObject.transform.rotation = Quaternion.identity;
         contourObject.transform.localScale = Vector3.one;
-        contourObject.SetActive(!contoursSuppressed);
+        contourObject.SetActive(false);
 
         var filter = contourObject.AddComponent<MeshFilter>();
         var renderer = contourObject.AddComponent<MeshRenderer>();
@@ -73,13 +79,13 @@ public class SlicingManager : MonoBehaviour
         contourMesh.indexFormat = IndexFormat.UInt32;
         filter.sharedMesh = contourMesh;
 
-        Shader shader = Shader.Find("LayerLab/SliceLines");
+        Shader shader = sliceLinesShader != null ? sliceLinesShader : Shader.Find("LayerLab/SliceLines");
         if (shader == null)
         {
             shader = Shader.Find("Universal Render Pipeline/Unlit");
             Debug.LogWarning("Slicing: Shader 'LayerLab/SliceLines' fehlt. Konturen koennen vom Modell verdeckt werden.");
         }
-        Shader clipShader = Shader.Find("LayerLab/SliceClip");
+        Shader clipShader = sliceClipShader != null ? sliceClipShader : Shader.Find("LayerLab/SliceClip");
         if (clipShader != null)
         {
             clippingMaterial = new Material(clipShader);
@@ -90,8 +96,10 @@ public class SlicingManager : MonoBehaviour
         if (shader != null)
         {
             contourMaterial = new Material(shader);
-            contourMaterial.color = contourColor;
+            contourMaterial.SetColor("_Color", contourColor);
             renderer.sharedMaterial = contourMaterial;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
         }
         else Debug.LogError("Slicing: Kein geeigneter Shader gefunden.");
     }
@@ -153,12 +161,12 @@ public class SlicingManager : MonoBehaviour
             sourceFilters = new MeshFilter[0];
             layerCount = 0;
             status = "Warte auf Modell ...";
+            RefreshContourVisibility();
             return;
         }
         sourceFilters = activeModel.GetComponentsInChildren<MeshFilter>();
         selectedLayer = 0;
         RefreshBounds();
-        UpdateContour();
         ApplyViewMode();
     }
 
@@ -185,25 +193,96 @@ public class SlicingManager : MonoBehaviour
         selectedLayer = Mathf.Clamp(selectedLayer, 0, layerCount - 1);
     }
 
+    private void LateUpdate()
+    {
+        if (ShowSpatialSection && activeModel != null)
+            OrientSection();
+    }
+
+    private void OrientSection()
+    {
+        Camera viewer = viewCamera != null ? viewCamera : Camera.main;
+        Vector3 forward = viewer != null ? sectionPosition - viewer.transform.position : Vector3.forward;
+        if (forward.sqrMagnitude < 0.0001f)
+            forward = Vector3.forward;
+
+        Vector3 up = Vector3.Cross(forward.normalized, Vector3.up).sqrMagnitude > 0.0001f
+            ? Vector3.up : Vector3.forward;
+        contourObject.transform.SetPositionAndRotation(sectionPosition, Quaternion.LookRotation(forward, up));
+    }
+
+    public int LayerCount => layerCount;
+    public int SelectedLayer => selectedLayer;
+    public string LayerStatus => layerCount > 0
+        ? $"Schicht {selectedLayer + 1}/{layerCount} · Höhe {(GetPlaneY() - lowestY) * 1000f:F2} mm" + (viewMode == 2 && segments.Count == 0 ? " · Keine Kontur" : "")
+        : status;
+
+    public void SetViewMode(int mode)
+    {
+        viewMode = Mathf.Clamp(mode, 0, 2);
+        ApplyViewMode();
+    }
+
+    public void SetShowContours(bool show)
+    {
+        showContours = show;
+        UpdateContour();
+    }
+
+    public void SetLayerHeight(float height)
+    {
+        layerHeightMm = Mathf.Max(0.05f, height);
+        if (activeModel != null)
+        {
+            RefreshBounds();
+            UpdateContour();
+        }
+    }
+
+    public void SetLayer(float index)
+    {
+        int layer = Mathf.Clamp(Mathf.RoundToInt(index), 0, Mathf.Max(0, layerCount - 1));
+        if (layer == selectedLayer)
+            return;
+
+        selectedLayer = layer;
+        UpdateContour();
+    }
+
     public void SetContoursSuppressed(bool suppressed)
     {
         contoursSuppressed = suppressed;
-        if (contourObject != null)
-            contourObject.SetActive(!suppressed);
+        RefreshContourVisibility();
+    }
+
+    public void SetPreviewControlsVisible(bool visible)
+    {
+        previewControlsVisible = visible;
+        RefreshContourVisibility();
+    }
+
+    private void RefreshContourVisibility()
+    {
+        if (contourObject == null)
+            return;
+
+        bool show = viewMode == 2 || (showContours && (!contoursSuppressed || previewControlsVisible));
+        contourObject.SetActive(show && layerCount > 0 && contourMesh.vertexCount > 0);
     }
 
     private void UpdateContour()
     {
         contourMesh.Clear();
+        segments.Clear();
         if (clippingMaterial != null && layerCount > 0)
             clippingMaterial.SetFloat("_CutoffY", GetPlaneY());
-        if (!showContours || layerCount == 0 || sourceFilters.Length == 0) return;
+        if ((!showContours && viewMode != 2) || layerCount == 0 || sourceFilters.Length == 0)
+        {
+            RefreshContourVisibility();
+            return;
+        }
 
-        float heightMeters = previousLayerHeight * 0.001f;
-        float planeY = lowestY + Mathf.Min(modelHeight - 0.000001f,
-            (selectedLayer + 0.5f) * heightMeters);
-        segments.Clear();
-        segmentIndices.Clear();
+        float planeY = GetPlaneY();
 
         foreach (MeshFilter filter in sourceFilters)
         {
@@ -231,15 +310,55 @@ public class SlicingManager : MonoBehaviour
             }
         }
 
-        if (segments.Count > 0)
-        {
-            contourMesh.SetVertices(segments);
-            contourMesh.SetIndices(segmentIndices, MeshTopology.Lines, 0);
-            // Linien sollen auch bei ungünstigem Blickwinkel nicht ausgeblendet werden.
-            contourMesh.bounds = new Bounds(Vector3.zero, Vector3.one * 10000f);
-        }
+        BuildContourMesh();
+        RefreshContourVisibility();
         status = string.Format("Schicht {0}/{1} | Hoehe: {2:F2} mm | Linien: {3}",
             selectedLayer + 1, layerCount, (planeY - lowestY) * 1000f, segments.Count / 2);
+    }
+
+    private void BuildContourMesh()
+    {
+        bool spatial = ShowSpatialSection;
+        Vector3 center = GetCurrentBounds().center;
+        if (spatial)
+        {
+            sectionPosition = center;
+            OrientSection();
+        }
+        else
+        {
+            contourObject.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+        }
+
+        contourVertices.Clear();
+        contourTriangles.Clear();
+        for (int i = 0; i < segments.Count; i += 2)
+        {
+            Vector3 a = segments[i];
+            Vector3 b = segments[i + 1];
+            if (spatial)
+            {
+                a = new Vector3(a.x - center.x, a.z - center.z, 0f);
+                b = new Vector3(b.x - center.x, b.z - center.z, 0f);
+            }
+
+            Vector3 side = Vector3.Cross(b - a, spatial ? Vector3.forward : Vector3.up);
+            Vector3 width = side * (0.00045f / side.magnitude);
+            int first = contourVertices.Count;
+            contourVertices.Add(a - width);
+            contourVertices.Add(a + width);
+            contourVertices.Add(b + width);
+            contourVertices.Add(b - width);
+            contourTriangles.Add(first);
+            contourTriangles.Add(first + 1);
+            contourTriangles.Add(first + 2);
+            contourTriangles.Add(first);
+            contourTriangles.Add(first + 2);
+            contourTriangles.Add(first + 3);
+        }
+
+        contourMesh.SetVertices(contourVertices);
+        contourMesh.SetTriangles(contourTriangles, 0);
     }
 
     public float GetPlaneY()
@@ -272,17 +391,18 @@ public class SlicingManager : MonoBehaviour
         Renderer[] renderers = activeModel.GetComponentsInChildren<Renderer>(true);
         foreach (Renderer renderer in renderers)
         {
-            originalMaterials[renderer] = renderer.sharedMaterials;
-            originalVisibility[renderer] = renderer.enabled;
             if (viewMode == 1 && clippingMaterial != null)
             {
-                int count = Mathf.Max(1, renderer.sharedMaterials.Length);
+                Material[] originals = renderer.sharedMaterials;
+                originalMaterials[renderer] = originals;
+                int count = Mathf.Max(1, originals.Length);
                 Material[] materials = new Material[count];
                 for (int i = 0; i < materials.Length; i++) materials[i] = clippingMaterial;
                 renderer.sharedMaterials = materials;
             }
             else if (viewMode == 2)
             {
+                originalVisibility[renderer] = renderer.enabled;
                 renderer.enabled = false;
             }
         }
@@ -291,6 +411,7 @@ public class SlicingManager : MonoBehaviour
             clippingMaterial.SetFloat("_CutoffY", GetPlaneY());
             clippingMaterial.SetColor("_BaseColor", clippedModelColor);
         }
+        UpdateContour();
         if (viewMode == 2) UpdateTopCamera();
         else RestoreCamera();
         appliedMode = viewMode;
@@ -299,7 +420,7 @@ public class SlicingManager : MonoBehaviour
     private void UpdateTopCamera()
     {
         Camera cameraToUse = viewCamera != null ? viewCamera : Camera.main;
-        if (cameraToUse == null) return;
+        if (cameraToUse == null || UnityEngine.XR.XRSettings.isDeviceActive) return;
         if (!cameraOverridden)
         {
             managedCamera = cameraToUse;
@@ -348,11 +469,8 @@ public class SlicingManager : MonoBehaviour
         Cross(b, c, y, ref p, ref q, ref found);
         Cross(c, a, y, ref p, ref q, ref found);
         if (found != 2 || (p - q).sqrMagnitude < 1e-14f) return;
-        int first = segments.Count;
         segments.Add(p);
         segments.Add(q);
-        segmentIndices.Add(first);
-        segmentIndices.Add(first + 1);
     }
 
     private static void Cross(Vector3 a, Vector3 b, float y,
@@ -371,6 +489,9 @@ public class SlicingManager : MonoBehaviour
 
     private void OnGUI()
     {
+        if (UnityEngine.XR.XRSettings.isDeviceActive)
+            return;
+
         if (panelStyle == null)
         {
             panelStyle = new GUIStyle(GUI.skin.box);
@@ -405,7 +526,7 @@ public class SlicingManager : MonoBehaviour
         GUILayout.Label(status, labelStyle);
         int nextMode = GUILayout.SelectionGrid(viewMode,
             new [] { "Gesamt + Schnitt", "3D-Aufbau", "2D-Schnitt" }, 3);
-        if (nextMode != viewMode) { viewMode = nextMode; ApplyViewMode(); }
+        if (nextMode != viewMode) SetViewMode(nextMode);
         bool controlsEnabled = GUI.enabled;
         GUI.enabled = controlsEnabled && !contoursSuppressed;
         bool show = GUILayout.Toggle(!contoursSuppressed && showContours, "Schnittlinien anzeigen");

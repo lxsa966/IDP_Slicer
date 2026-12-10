@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.XR;
+using UnityEngine.UI;
 
 #if UNITY_EDITOR
 using UnityEngine.InputSystem;
@@ -18,6 +19,20 @@ public class VRMenuToggle : MonoBehaviour
     [SerializeField] private XRNode controllerHand = XRNode.LeftHand;
 
     private bool lastButtonPressed;
+    private VRMenuDrag menuDrag;
+
+    private void Start()
+    {
+        if (vrMenuRoot == null || !(vrMenuRoot.transform is RectTransform menu))
+            return;
+
+        var handle = new GameObject("Menü verschieben", typeof(RectTransform), typeof(Image), typeof(VRMenuDrag));
+        VRModelLibrary.SetRect((RectTransform)handle.transform, menu, 0, 352, 410, 44);
+        handle.GetComponent<Image>().color = new Color32(27, 105, 150, 255);
+        VRModelLibrary.CreateLabel(handle.transform, "Menü verschieben · Trigger halten", 0, 0, 390, 42);
+        menuDrag = handle.GetComponent<VRMenuDrag>();
+        menuDrag.Initialize(menu);
+    }
 
     private void Update()
     {
@@ -62,8 +77,14 @@ public class VRMenuToggle : MonoBehaviour
         }
 
         bool opening = !vrMenuRoot.activeSelf;
-        if (opening && printBedPosition != null && vrMenuRoot.transform is RectTransform menu)
-            printBedPosition.PlaceMenu(menu);
+        if (opening && vrMenuRoot.transform is RectTransform menu)
+        {
+            if (printBedPosition != null)
+            {
+                printBedPosition.PlaceMenu(menu);
+                menuDrag?.RestorePosition();
+            }
+        }
 
         SetMenuOpen(opening);
     }

@@ -18,6 +18,8 @@ public class PrintBedPositionController : MonoBehaviour
     private const float MinimumDistance = 0.85f;
     private const float MinimumBedHeight = 0.85f;
     private RectTransform placementMenu;
+    private Vector3 placementOrigin;
+    private Vector3 placementForward;
 
     private static readonly CultureInfo DisplayCulture = CultureInfo.GetCultureInfo("de-DE");
 
@@ -46,6 +48,8 @@ public class PrintBedPositionController : MonoBehaviour
         menu.SetPositionAndRotation(viewer.position + forward * MenuDepth - Vector3.up * MenuDrop,
             Quaternion.LookRotation(forward, Vector3.up));
         placementMenu = menu;
+        placementOrigin = viewer.position;
+        placementForward = forward;
 
         float radius = BedRadius;
         float minimum = Mathf.Max(MinimumDistance, MenuDepth + radius + MenuClearance);
@@ -68,8 +72,7 @@ public class PrintBedPositionController : MonoBehaviour
     {
         if (placementMenu != null && placementMenu.gameObject.activeInHierarchy)
         {
-            Vector3 forward = placementMenu.forward;
-            SetDistanceFrom(placementMenu.position - forward * MenuDepth, forward, distanceMeters);
+            SetDistanceFrom(placementOrigin, placementForward, distanceMeters);
             return;
         }
 
